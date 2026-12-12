@@ -142,12 +142,15 @@ fn canonical(p: &Path) -> PathBuf {
 // macOS
 
 fn detect_mac(app: &AppDef, records: &[Record]) -> Vec<Installed> {
-    if app.macos.bundle_id.is_empty() {
+    let ids = app.macos.bundle_ids();
+    if ids.is_empty() {
         return Vec::new();
     }
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(out) = Command::new("/usr/bin/mdfind").arg(format!("kMDItemCFBundleIdentifier == '{}'", app.macos.bundle_id)).output() {
-        candidates.extend(String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.is_empty()).map(PathBuf::from));
+    for id in &ids {
+        if let Ok(out) = Command::new("/usr/bin/mdfind").arg(format!("kMDItemCFBundleIdentifier == '{}'", id.replace('\'', ""))).output() {
+            candidates.extend(String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.is_empty()).map(PathBuf::from));
+        }
     }
     candidates.push(PathBuf::from("/Applications").join(&app.macos.app_name));
     candidates.push(paths::user_applications().join(&app.macos.app_name));
@@ -161,7 +164,7 @@ fn detect_mac(app: &AppDef, records: &[Record]) -> Vec<Installed> {
         }
         seen.push(c.clone());
         let Some(info) = mac_bundle_info(&c) else { continue };
-        if info.get("CFBundleIdentifier").map(String::as_str) != Some(app.macos.bundle_id.as_str()) {
+        if !app.macos.is_bundle_id(info.get("CFBundleIdentifier").map(String::as_str)) {
             continue;
         }
         let version = info.get("CFBundleShortVersionString").and_then(|v| parse_version(v));

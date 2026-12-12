@@ -192,7 +192,7 @@ pub fn execute(app: &AppDef, release: &Release, plan: &Plan, existing: Option<&I
     let restart_needed = !running.is_empty();
     let result = match &plan.target {
         Target::MacApp { bundle } => {
-            install_mac(&file, bundle, &app.macos.bundle_id, &app.macos.app_name, Some(&version), &running).map(|()| {
+            install_mac(&file, bundle, &app.macos.bundle_ids(), &app.macos.app_name, Some(&version), &running).map(|()| {
                 detect::remember(&app.id, &canonical_or(bundle), Some((Method::MacApp, version.clone())));
             })
         }
@@ -236,9 +236,10 @@ fn staged_name(app_name: &str, what: &str) -> String {
     format!(".{}-{what}.app", app_name.trim_end_matches(".app"))
 }
 
-/// Mount `dmg`, copy its app (bundle id `bundle_id`, version `version`) beside `bundle` and swap
-/// it in. `running` are the processes of the old copy: its leftover is deleted only when none.
-pub fn install_mac(dmg: &Path, bundle: &Path, bundle_id: &str, app_name: &str, version: Option<&str>, running: &[u32]) -> Result<(), String> {
+/// Mount `dmg`, copy its app (one of `bundle_ids`, today's first, and version `version`) beside
+/// `bundle` and swap it in. `running` are the processes of the old copy: its leftover is deleted
+/// only when none.
+pub fn install_mac(dmg: &Path, bundle: &Path, bundle_ids: &[&str], app_name: &str, version: Option<&str>, running: &[u32]) -> Result<(), String> {
     let parent = bundle.parent().ok_or("the destination isn't in a folder")?;
     std::fs::create_dir_all(parent).map_err(|e| format!("couldn't create {} ({e})", parent.display()))?;
     if !paths::writable(parent) {
@@ -254,9 +255,9 @@ pub fn install_mac(dmg: &Path, bundle: &Path, bundle_id: &str, app_name: &str, v
     )?;
     let staged = parent.join(staged_name(app_name, "update"));
     let copied = (|| {
-        let new = find_bundle(&mount, app_name, bundle_id).ok_or_else(|| format!("the disk image doesn't hold {app_name}"))?;
+        let new = find_bundle(&mount, app_name, bundle_ids).ok_or_else(|| format!("the disk image doesn't hold {app_name}"))?;
         let info = detect::mac_bundle_info(&new).ok_or("the disk image's app has no Info.plist")?;
-        if info.get("CFBundleIdentifier").map(String::as_str) != Some(bundle_id) {
+        if !is_one_of(bundle_ids, info.get("CFBundleIdentifier").map(String::as_str)) {
             return Err("the disk image holds a different app".to_string());
         }
         if let Some(want) = version {
@@ -284,15 +285,20 @@ pub fn install_mac(dmg: &Path, bundle: &Path, bundle_id: &str, app_name: &str, v
     Ok(())
 }
 
-/// The `.app` in a mounted image: by name, else any bundle with the id.
-fn find_bundle(mount: &Path, app_name: &str, bundle_id: &str) -> Option<PathBuf> {
+/// Whether `id` is one of `bundle_ids` (none of which is empty).
+fn is_one_of(bundle_ids: &[&str], id: Option<&str>) -> bool {
+    id.is_some_and(|id| !id.is_empty() && bundle_ids.contains(&id))
+}
+
+/// The `.app` in a mounted image: by name, else any bundle with one of the ids.
+fn find_bundle(mount: &Path, app_name: &str, bundle_ids: &[&str]) -> Option<PathBuf> {
     let named = mount.join(app_name);
     if named.is_dir() {
         return Some(named);
     }
     std::fs::read_dir(mount).ok()?.flatten().map(|e| e.path()).find(|p| {
         p.extension().is_some_and(|e| e == "app")
-            && detect::mac_bundle_info(p).is_some_and(|i| i.get("CFBundleIdentifier").map(String::as_str) == Some(bundle_id))
+            && detect::mac_bundle_info(p).is_some_and(|i| is_one_of(bundle_ids, i.get("CFBundleIdentifier").map(String::as_str)))
     })
 }
 
@@ -847,6 +853,42 @@ mod tests {
         install_appimage(&new, &app).unwrap();
         assert_eq!(std::fs::read_to_string(&app).unwrap(), "new");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        paths::remove_any(&dir);
+    }
+
+    /// DraftCraft 3.2.1 changed its bundle id: the launcher found a 3.2.0 copy (old id) and then
+    /// refused the new disk image as "a different app". Downloads DraftCraft's newest macOS disk
+    /// image and installs it over a scratch copy that carries the old id.
+    #[test]
+    #[ignore]
+    #[cfg(target_os = "macos")]
+    fn real_draftcraft_update_over_the_old_bundle_id() {
+        let catalog = crate::catalog::Catalog::embedded();
+        let app = catalog.apps.iter().find(|a| a.id == "draftcraft").unwrap();
+        let release = net::releases(&app.repo).unwrap().into_iter().find(|r| !r.prerelease).unwrap();
+        let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" };
+        let asset = release.assets.iter().find(|a| a.name == format!("draftcraft-macos-{arch}.dmg")).unwrap();
+        let dir = tempdir("old-bundle-id");
+        let dmg = dir.join(&asset.name);
+        net::download(asset, &dmg, &std::sync::atomic::AtomicBool::new(false), &mut |_| {}).unwrap();
+
+        let bundle = dir.join("DraftCraft.app");
+        std::fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
+        let plist = r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>dev.skryx.draftcraft</string>
+<key>CFBundleShortVersionString</key><string>3.2.0</string>
+</dict></plist>"#;
+        std::fs::write(bundle.join("Contents/Info.plist"), plist).unwrap();
+        let old = detect::mac_bundle_info(&bundle).unwrap();
+        assert!(app.macos.is_bundle_id(old.get("CFBundleIdentifier").map(String::as_str)));
+
+        let version = release.tag.trim_start_matches('v').to_string();
+        install_mac(&dmg, &bundle, &app.macos.bundle_ids(), &app.macos.app_name, Some(&version), &[]).unwrap();
+        let new = detect::mac_bundle_info(&bundle).unwrap();
+        assert_eq!(new.get("CFBundleIdentifier").map(String::as_str), Some(app.macos.bundle_id.as_str()));
+        assert_eq!(new.get("CFBundleShortVersionString"), Some(&version));
+        eprintln!("{} installed over a copy with the old bundle id", release.tag);
         paths::remove_any(&dir);
     }
 }

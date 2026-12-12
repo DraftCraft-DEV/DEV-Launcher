@@ -17,7 +17,7 @@
       },
       "categories": ["CAD", "2D", "DWG", "DXF"],
       "homepage": "https://draftcraft.dev/draftcraft",
-      "macos": { "bundle_id": "dev.skryx.draftcraft", "app_name": "DraftCraft.app" },
+      "macos": { "bundle_id": "dev.draftcraft.draftcraft", "app_name": "DraftCraft.app", "old_bundle_ids": ["dev.skryx.draftcraft"] },
       "windows": {
         "exe": "DraftCraft.exe",
         "installed_exe": "draftcraft.exe",
@@ -27,7 +27,7 @@
       "linux": {
         "package": "draftcraft",
         "binary": "draftcraft",
-        "desktop_id": "dev.skryx.draftcraft",
+        "desktop_id": "dev.draftcraft.draftcraft",
         "appimage_name": "DraftCraft.AppImage"
       }
     }

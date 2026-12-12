@@ -179,7 +179,7 @@ pub fn apply(release: &Release, method: &Method, platform: &Platform, stop: &Ato
     net::download(asset, &file, stop, progress)?;
     log::info!("self-update: installing D.E.V. Launcher {version} ({method:?})");
     let result = match method {
-        Method::MacBundle(bundle) => install::install_mac(&file, bundle, BUNDLE_ID, APP_NAME, Some(&version), &[std::process::id()]),
+        Method::MacBundle(bundle) => install::install_mac(&file, bundle, &[BUNDLE_ID], APP_NAME, Some(&version), &[std::process::id()]),
         Method::WinExe(exe) => replace_exe(&file, exe).inspect(|()| crate::setup::record_version(&version)),
         Method::WinMachine => crate::setup::run_elevated_program(&file, &["--install", "--everyone"]),
         Method::AppImage(path) => install::install_appimage(&file, path),

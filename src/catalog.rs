@@ -73,6 +73,22 @@ pub struct MacDef {
     pub bundle_id: String,
     /// `DraftCraft.app`
     pub app_name: String,
+    /// Bundle ids the app had before `bundle_id` (DraftCraft was `dev.skryx.draftcraft` until
+    /// 3.2.1). A copy carrying one is still this app: it is found, updated and quit like today's.
+    #[serde(default)]
+    pub old_bundle_ids: Vec<String>,
+}
+
+impl MacDef {
+    /// Every bundle id the app is known by, today's first.
+    pub fn bundle_ids(&self) -> Vec<&str> {
+        std::iter::once(&self.bundle_id).chain(&self.old_bundle_ids).map(String::as_str).filter(|id| !id.is_empty()).collect()
+    }
+
+    /// Whether `id` (a bundle's `CFBundleIdentifier`) is one of [`Self::bundle_ids`].
+    pub fn is_bundle_id(&self, id: Option<&str>) -> bool {
+        id.is_some_and(|id| self.bundle_ids().contains(&id))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -181,10 +197,37 @@ mod tests {
         let c = Catalog::parse(EMBEDDED.as_bytes()).expect("valid");
         let dc = c.apps.iter().find(|a| a.id == "draftcraft").expect("DraftCraft is listed");
         assert_eq!(dc.repo, "DraftCraft-DEV/DraftCraft");
-        assert_eq!(dc.macos.bundle_id, "dev.skryx.draftcraft");
+        assert_eq!(dc.macos.bundle_id, "dev.draftcraft.draftcraft");
+        assert_eq!(dc.macos.bundle_ids(), ["dev.draftcraft.draftcraft", "dev.skryx.draftcraft"]);
+        assert_eq!(dc.linux.desktop_id, "dev.draftcraft.draftcraft");
         assert_eq!(dc.accent_rgb(), Some([0x3e, 0xa6, 0xe8]));
         assert!(!dc.tagline("it").is_empty() && dc.tagline("it") != dc.tagline("en"));
         assert_eq!(dc.tagline("fr"), dc.tagline("en"));
+    }
+
+    /// DraftCraft 3.2.1 changed its bundle id: a copy with the old one, or a disk image with the
+    /// new one, is still DraftCraft. Another app's id is not, and an empty id matches nothing.
+    #[test]
+    fn an_app_is_known_by_its_old_bundle_ids_too() {
+        let mac = MacDef {
+            bundle_id: "dev.draftcraft.draftcraft".into(),
+            app_name: "DraftCraft.app".into(),
+            old_bundle_ids: vec!["dev.skryx.draftcraft".into()],
+        };
+        assert!(mac.is_bundle_id(Some("dev.draftcraft.draftcraft")));
+        assert!(mac.is_bundle_id(Some("dev.skryx.draftcraft")));
+        for other in ["dev.draftcraft.steelcraft", "ai.storyteller.cadcraft", "", "DEV.DRAFTCRAFT.DRAFTCRAFT"] {
+            assert!(!mac.is_bundle_id(Some(other)), "{other}");
+        }
+        assert!(!mac.is_bundle_id(None));
+        assert!(!MacDef::default().is_bundle_id(Some("")));
+    }
+
+    /// A catalog written before `old_bundle_ids` existed still reads.
+    #[test]
+    fn a_catalog_without_old_bundle_ids_reads() {
+        let c = Catalog::parse(br#"{"apps":[{"id":"x","name":"X","repo":"a/b","asset_prefix":"x","macos":{"bundle_id":"a.b.x","app_name":"X.app"}}]}"#).expect("valid");
+        assert_eq!(c.apps[0].macos.bundle_ids(), ["a.b.x"]);
     }
 
     #[test]

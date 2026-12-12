@@ -123,11 +123,24 @@ pub fn running(app: &AppDef, installed: &Installed) -> Vec<u32> {
 /// Ask a running app to quit the normal way (it may ask to save first). macOS only; elsewhere
 /// the user closes it.
 pub fn ask_to_quit(app: &AppDef) -> bool {
-    if !cfg!(target_os = "macos") || app.macos.bundle_id.is_empty() {
+    let ids = app.macos.bundle_ids();
+    if !cfg!(target_os = "macos") || ids.is_empty() {
         return false;
     }
-    let script = format!("tell application id \"{}\" to quit", app.macos.bundle_id.replace('"', ""));
-    Command::new("/usr/bin/osascript").args(["-e", &script]).status().is_ok_and(|s| s.success())
+    // One script per id: AppleScript can't even compile a script naming an id that no app on this
+    // Mac has (the old id once the new copy replaced the old, or the other way round).
+    let mut asked = false;
+    for id in ids {
+        asked |= Command::new("/usr/bin/osascript").args(["-e", &quit_script(id)]).status().is_ok_and(|s| s.success());
+    }
+    asked
+}
+
+/// AppleScript that quits the app with bundle id `id` if it is running (none is started just to
+/// be quit).
+fn quit_script(id: &str) -> String {
+    let id: String = id.chars().filter(|c| !matches!(c, '"' | '\\') && !c.is_control()).collect();
+    format!("if application id \"{id}\" is running then tell application id \"{id}\" to quit")
 }
 
 /// Wait for no process of `installed` to run, up to `secs`.
@@ -158,5 +171,19 @@ pub fn run(program: &str, args: &[&std::ffi::OsStr]) -> Result<String, String> {
         let err = String::from_utf8_lossy(&out.stderr);
         let err = err.trim();
         Err(if err.is_empty() { format!("{program} failed ({})", out.status) } else { format!("{program}: {err}") })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_quit_script_asks_only_a_running_copy_and_keeps_quotes_out() {
+        assert_eq!(
+            quit_script("dev.draftcraft.draftcraft"),
+            "if application id \"dev.draftcraft.draftcraft\" is running then tell application id \"dev.draftcraft.draftcraft\" to quit"
+        );
+        assert_eq!(quit_script("a\" to quit\ndo \\x"), quit_script("a to quitdo x"));
     }
 }
