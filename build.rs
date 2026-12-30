@@ -7,7 +7,7 @@ fn main() {
         res.set_icon("assets/icons/app-icon.ico")
             .set("ProductName", "D.E.V. Launcher")
             .set("FileDescription", "D.E.V. Launcher")
-            .set("CompanyName", "DraftCraft Engineering Ventures")
+            .set("CompanyName", "Design Engineering Ventures")
             .set("OriginalFilename", "dev-launcher.exe");
         if let Err(e) = res.compile() {
             println!("cargo:warning=couldn't embed the Windows icon: {e}");

@@ -190,7 +190,7 @@ impl SetupApp {
         let chip = Rect::from_center_size(pos2(c.x, rect.bottom() - 70.0), g.size() + vec2(22.0, 10.0));
         painter.rect(chip, CornerRadius::same(11), Color32::from_white_alpha(12), Stroke::new(1.0, Color32::from_white_alpha(22)), egui::StrokeKind::Inside);
         painter.galley(chip.center() - g.size() / 2.0, g, d.text);
-        painter.text(pos2(c.x, rect.bottom() - 36.0), Align2::CENTER_CENTER, "DraftCraft Engineering Ventures", regular(11.5), d.faint);
+        painter.text(pos2(c.x, rect.bottom() - 36.0), Align2::CENTER_CENTER, "Design Engineering Ventures", regular(11.5), d.faint);
     }
 
     fn ask_install(&mut self, ui: &mut Ui, p: &Palette, now: f64) {

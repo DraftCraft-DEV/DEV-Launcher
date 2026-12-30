@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  The launcher of DraftCraft Engineering Ventures picks the right build for your computer
+  The launcher of Design Engineering Ventures picks the right build for your computer
   (Windows, macOS or Linux, x86_64 or ARM64, Apple silicon or Intel) and does the whole install
   itself. It keeps your apps up to date, and from the menu bar or the notification area it opens
   any of them in one click.
@@ -51,7 +51,7 @@
 > [!NOTE]
 > Today the launcher knows one app,
 > [DraftCraft™](https://github.com/DraftCraft-DEV/DraftCraft), the open-source 2D drafting app; the other
-> apps of DraftCraft Engineering Ventures will show up in it as they are released. It reads the list of
+> apps of Design Engineering Ventures will show up in it as they are released. It reads the list of
 > apps from this repository, so new ones appear without updating the launcher.
 
 <p align="center">
@@ -187,14 +187,16 @@ Pull requests are welcome too: fork the repository, make your change on a branch
 
 ## Made by
 
-D.E.V. Launcher is made by **[DraftCraft Engineering Ventures](https://github.com/DraftCraft-DEV)**:
+D.E.V. Launcher is made by **[Design Engineering Ventures](https://github.com/DraftCraft-DEV)**:
 **[SkryxDev](https://github.com/SkryxDev)** and **[WithShalom Studios](https://github.com/withshalom)**,
 the people behind [DraftCraft™](https://github.com/DraftCraft-DEV/DraftCraft). Find out more at
 [draftcraft.dev](https://draftcraft.dev), and if you like what we make, you can
 [support us on Ko-fi](https://ko-fi.com/K0O529L823).
+Design Engineering Ventures {D.E.V.} was called DraftCraft Engineering Ventures until 29 December 2026
+([history of the change](https://github.com/DraftCraft-DEV/DraftCraft/blob/main/docs/brand/rebrand-2026-12-29.md)).
 
 ## License
 
 D.E.V. Launcher is licensed under the [Apache License 2.0](LICENSE). The bundled Inter and Montserrat fonts
 keep their own SIL Open Font License ([`assets/fonts`](assets/fonts)). DraftCraft™ and the DraftCraft logo
-are trademarks of DraftCraft Engineering Ventures.
+are trademarks of Design Engineering Ventures.

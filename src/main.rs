@@ -1,4 +1,4 @@
-//! D.E.V. Launcher — installs, updates and opens the apps of DraftCraft Engineering Ventures.
+//! D.E.V. Launcher — installs, updates and opens the apps of Design Engineering Ventures.
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 

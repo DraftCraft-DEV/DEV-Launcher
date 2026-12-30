@@ -312,7 +312,7 @@ mod win {
         let set = |name: &str, value: &str| key.set_value(name, &value.to_string()).map_err(|e| e.to_string());
         set("DisplayName", NAME)?;
         set("DisplayVersion", env!("CARGO_PKG_VERSION"))?;
-        set("Publisher", "DraftCraft Engineering Ventures")?;
+        set("Publisher", "Design Engineering Ventures")?;
         set("DisplayIcon", &format!("{exe_s},0"))?;
         set("InstallLocation", &dir.display().to_string())?;
         set("UninstallString", &format!("\"{exe_s}\" --uninstall"))?;
@@ -381,7 +381,7 @@ mod linux {
         let _ = paths::write_atomic(&icon(), assets::APP_ICON_256);
         let exec = target.display().to_string().replace('"', "\\\"");
         let desktop = format!(
-            "[Desktop Entry]\nType=Application\nName=D.E.V. Launcher\nComment=Install, update and open the DraftCraft Engineering Ventures apps\nComment[it]=Installa, aggiorna e apri le app di DraftCraft Engineering Ventures\nExec=\"{exec}\"\nIcon=dev-launcher\nTerminal=false\nCategories=Utility;Development;\nStartupWMClass=dev.skryx.devlauncher\nActions=Uninstall;\n\n[Desktop Action Uninstall]\nName=Uninstall D.E.V. Launcher\nName[it]=Disinstalla D.E.V. Launcher\nExec=\"{exec}\" --uninstall\n"
+            "[Desktop Entry]\nType=Application\nName=D.E.V. Launcher\nComment=Install, update and open the Design Engineering Ventures apps\nComment[it]=Installa, aggiorna e apri le app di Design Engineering Ventures\nExec=\"{exec}\"\nIcon=dev-launcher\nTerminal=false\nCategories=Utility;Development;\nStartupWMClass=dev.skryx.devlauncher\nActions=Uninstall;\n\n[Desktop Action Uninstall]\nName=Uninstall D.E.V. Launcher\nName[it]=Disinstalla D.E.V. Launcher\nExec=\"{exec}\" --uninstall\n"
         );
         paths::write_atomic(&entry(), desktop.as_bytes()).map_err(|e| format!("couldn't add the menu entry ({e})"))?;
         let link = bin_link();

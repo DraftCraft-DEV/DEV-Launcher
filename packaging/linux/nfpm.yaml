@@ -9,8 +9,8 @@ version_schema: semver
 release: 1
 section: utils
 priority: optional
-maintainer: DraftCraft Engineering Ventures <noreply@github.com>
-vendor: DraftCraft Engineering Ventures
+maintainer: Design Engineering Ventures <noreply@github.com>
+vendor: Design Engineering Ventures
 homepage: https://draftcraft.dev
 license: Apache-2.0
 description: |
