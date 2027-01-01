@@ -744,6 +744,10 @@ mod tests {
         assert_eq!(plans[0].target, Target::WinSetup { for_everyone: false });
         assert_eq!(plans[0].asset.name, "draftcraft-windows-x64-setup.exe");
         assert!(matches!(plans[1].target, Target::WinPortable { .. }));
+        // The portable copy never goes in the suite folder, where the setups install.
+        let Target::WinPortable { dir } = &plans[1].target else { unreachable!() };
+        assert_eq!(dir, &paths::windows_user_programs().join("DraftCraft"));
+        assert!(!dir.starts_with(paths::windows_user_programs().join("DEV")));
     }
 
     #[test]

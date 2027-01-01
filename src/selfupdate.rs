@@ -45,6 +45,9 @@ pub enum Method {
     WinExe(PathBuf),
     /// Windows: installed for every user; the new setup runs as administrator.
     WinMachine,
+    /// Windows: installed for this account in the old default folder; the update installs in
+    /// the new folder. TEMPORARY folder move (added 2027-01-01): remove after a few releases.
+    WinMove,
     /// Linux: replace this AppImage.
     AppImage(PathBuf),
     /// Linux: installed from the distribution's package.
@@ -73,7 +76,13 @@ impl Method {
             if let Some((dir, everyone)) = crate::setup::windows_install()
                 && same_place(&exe, &dir)
             {
-                return if everyone { Self::WinMachine } else { Self::WinExe(exe) };
+                return if everyone {
+                    Self::WinMachine
+                } else if crate::setup::same_dir(&dir, &crate::setup::old_default_dir(false)) {
+                    Self::WinMove
+                } else {
+                    Self::WinExe(exe)
+                };
             }
             // The portable copy, where this account may write.
             return match exe.parent() {
@@ -116,7 +125,7 @@ impl Method {
         };
         Some(match self {
             Self::MacBundle(_) => "dev-launcher-macos-universal.dmg".to_string(),
-            Self::WinExe(_) | Self::WinMachine => format!("dev-launcher-windows-{win}-setup.exe"),
+            Self::WinExe(_) | Self::WinMachine | Self::WinMove => format!("dev-launcher-windows-{win}-setup.exe"),
             Self::AppImage(_) => format!("dev-launcher-linux-{linux}.AppImage"),
             Self::Package(Kind::Deb) => format!("dev-launcher-linux-{linux}.deb"),
             Self::Package(Kind::Rpm) => format!("dev-launcher-linux-{linux}.rpm"),
@@ -182,6 +191,7 @@ pub fn apply(release: &Release, method: &Method, platform: &Platform, stop: &Ato
         Method::MacBundle(bundle) => install::install_mac(&file, bundle, &[BUNDLE_ID], APP_NAME, Some(&version), &[std::process::id()]),
         Method::WinExe(exe) => replace_exe(&file, exe).inspect(|()| crate::setup::record_version(&version)),
         Method::WinMachine => crate::setup::run_elevated_program(&file, &["--install", "--everyone"]),
+        Method::WinMove => crate::setup::move_with_update(&file, &version),
         Method::AppImage(path) => install::install_appimage(&file, path),
         Method::Package(kind) => install::install_package(*kind, &file),
         Method::Manual => Err("this copy can't update itself".into()),
@@ -237,6 +247,11 @@ pub fn clean_leftovers() {
             }
         }
     }
+    if cfg!(windows) {
+        // TEMPORARY folder move (added 2027-01-01): remove after a few releases.
+        crate::setup::remove_old_default_dir();
+        agent::follow_moved_program();
+    }
     paths::remove_any(&downloads());
 }
 
@@ -255,7 +270,7 @@ fn new_program(method: &Method) -> Option<PathBuf> {
     match method {
         Method::MacBundle(b) => Some(b.join("Contents/MacOS/dev-launcher")),
         Method::WinExe(exe) => Some(exe.clone()),
-        Method::WinMachine => crate::setup::windows_install().map(|(dir, _)| dir.join("dev-launcher.exe")),
+        Method::WinMachine | Method::WinMove => crate::setup::windows_install().map(|(dir, _)| dir.join("dev-launcher.exe")),
         Method::AppImage(p) => Some(p.clone()),
         Method::Package(_) => Some(PathBuf::from("/usr/bin/dev-launcher")),
         Method::Manual => agent::this_program(),
@@ -342,6 +357,8 @@ mod tests {
         assert_eq!(Method::MacBundle(PathBuf::new()).asset_name(&p(Os::MacOs, Arch::X64)).as_deref(), Some(DMG));
         assert_eq!(Method::Manual.asset_name(&linux), None);
         assert!(Method::WinExe(PathBuf::new()).automatic());
+        assert!(Method::WinMove.automatic());
+        assert_eq!(Method::WinMove.asset_name(&p(Os::Windows, Arch::X64)).as_deref(), Some("dev-launcher-windows-x64-setup.exe"));
         assert!(!Method::Package(Kind::Deb).automatic());
     }
 
