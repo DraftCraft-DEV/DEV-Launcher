@@ -1,7 +1,7 @@
 //! The apps the launcher knows.
 //!
 //! The list ships inside the launcher (`catalog.json` at the repository root) and is refreshed
-//! from the same file on the launcher repository's `main` branch, so a new DraftCraft Engineering
+//! from the same file on the launcher repository's `main` branch, so a new Design Engineering
 //! Ventures app shows up without a launcher release.
 
 use std::collections::BTreeMap;
@@ -15,7 +15,7 @@ const EMBEDDED: &str = include_str!("../catalog.json");
 /// The launcher's own GitHub repository (`owner/name`), for its self-update and for refreshing
 /// this catalog. Not set yet: until it is, the built-in catalog is used and the launcher doesn't
 /// update itself.
-/// The website of DraftCraft Engineering Ventures and its apps.
+/// The website of Design Engineering Ventures and its apps.
 pub const WEBSITE: &str = "https://draftcraft.dev";
 
 pub const LAUNCHER_REPO: Option<&str> = Some("DraftCraft-DEV/DEV-Launcher");

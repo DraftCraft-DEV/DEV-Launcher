@@ -211,7 +211,7 @@ impl Launcher {
                     });
                 });
                 section(ui, &p, tr("About"), |ui| {
-                    row(ui, &p, "D.E.V. Launcher", Some("DraftCraft Engineering Ventures"), |ui| {
+                    row(ui, &p, "D.E.V. Launcher", Some("Design Engineering Ventures"), |ui| {
                         ui.label(RichText::new(trf("Version {}", env!("CARGO_PKG_VERSION"))).font(medium(13.0)).color(p.muted));
                     });
                     ui.add_space(2.0);

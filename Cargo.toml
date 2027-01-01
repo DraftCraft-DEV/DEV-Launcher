@@ -6,8 +6,8 @@ rust-version = "1.90"
 license = "Apache-2.0"
 repository = "https://github.com/DraftCraft-DEV/DEV-Launcher"
 homepage = "https://draftcraft.dev"
-description = "D.E.V. Launcher: install, update and launch the DraftCraft Engineering Ventures apps"
-authors = ["DraftCraft Engineering Ventures"]
+description = "D.E.V. Launcher: install, update and launch the Design Engineering Ventures apps"
+authors = ["Design Engineering Ventures"]
 
 [[bin]]
 name = "dev-launcher"
