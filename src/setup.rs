@@ -3,7 +3,7 @@
 //!
 //! - **Windows**: `dev-launcher-windows-<arch>-setup.exe` is the launcher. Started under that
 //!   name (or with `--setup`) it shows the install screen, copies itself to
-//!   `%LOCALAPPDATA%\Programs\D.E.V. Launcher` (or `Program Files` for everyone, elevated through
+//!   `%LOCALAPPDATA%\Programs\DEV\Launcher` (or `Program Files\DEV\Launcher` for everyone, elevated through
 //!   UAC), adds the Start menu and desktop shortcuts and the "Installed apps" entry, whose
 //!   uninstall command is `dev-launcher.exe --uninstall`.
 //! - **Linux AppImage**: on first start from anywhere else it offers to move itself to
@@ -16,7 +16,14 @@ use std::path::{Path, PathBuf};
 
 use crate::paths;
 
+/// The display name: the "Installed apps" entry, the shortcuts and the data folders.
 pub const NAME: &str = "D.E.V. Launcher";
+/// Every D.E.V. app installs in this suite folder (`Programs\DEV\<App>`).
+#[cfg_attr(not(windows), allow(dead_code))]
+const SUITE_FOLDER: &str = "DEV";
+/// The launcher's own folder in the suite folder.
+#[cfg_attr(not(windows), allow(dead_code))]
+const APP_FOLDER: &str = "Launcher";
 #[cfg_attr(not(windows), allow(dead_code))]
 const REG_ID: &str = "dev.skryx.devlauncher";
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -73,18 +80,147 @@ pub fn installed_program() -> Option<PathBuf> {
     None
 }
 
-/// Where the launcher goes.
+/// Windows: `%LOCALAPPDATA%\Programs` for one user, `Program Files` for everyone.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_programs(everyone: bool) -> PathBuf {
+    if everyone { std::env::var_os("ProgramFiles").map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from) } else { paths::windows_user_programs() }
+}
+
+/// Where a new install goes (Windows: `Programs\DEV\Launcher`).
 pub fn target_dir(opts: Options) -> PathBuf {
-    if cfg!(windows) {
-        if opts.everyone {
-            std::env::var_os("ProgramFiles").map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from).join(NAME)
-        } else {
-            paths::windows_user_programs().join(NAME)
-        }
-    } else {
-        paths::user_applications()
+    if cfg!(windows) { windows_programs(opts.everyone).join(SUITE_FOLDER).join(APP_FOLDER) } else { paths::user_applications() }
+}
+
+// TEMPORARY folder move (added 2027-01-01): remove after a few releases.
+// Up to 1.0.2 the launcher installed in `Programs\D.E.V. Launcher`. An install sitting exactly
+// there moves to the suite folder on its next update; a folder the user chose stays.
+
+/// Windows: the folder releases up to 1.0.2 installed in, for this scope.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn old_default_dir(everyone: bool) -> PathBuf {
+    windows_programs(everyone).join(NAME)
+}
+
+/// The same folder, as Windows compares paths (case, separators, a trailing separator).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn same_dir(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    norm(a) == norm(b)
+}
+
+/// The folder an install or update goes in: the recorded one, unless it is exactly the old
+/// default (then the new default), or nothing is recorded (the new default).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn choose_dir(recorded: Option<&Path>, new_default: &Path, old_default: &Path) -> PathBuf {
+    match recorded {
+        Some(dir) if !same_dir(dir, old_default) => dir.to_path_buf(),
+        _ => new_default.to_path_buf(),
     }
 }
+
+/// Where this install or update goes, given what is already installed for this scope.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn planned_dir(opts: Options) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let recorded = win::installed_for(opts.everyone);
+        return choose_dir(recorded.as_deref(), &target_dir(opts), &old_default_dir(opts.everyone));
+    }
+    #[allow(unreachable_code)]
+    target_dir(opts)
+}
+
+/// Windows, `--updated`: this copy was updated in place in the old default folder for one user
+/// (by 1.0.2, which doesn't know about the move). It installs itself in the new folder and
+/// returns the copy there, for the caller to start instead. `None`: nothing to move.
+pub fn move_running_copy() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let me = std::env::current_exe().ok()?;
+        let old = old_default_dir(false);
+        if !me.parent().is_some_and(|p| same_dir(p, &old)) {
+            return None;
+        }
+        // 1.0.2 restarts the tray and the window at once: only one of them may install, the
+        // other waits here and then finds the new folder recorded. The lock ends with the process.
+        let _lock = move_lock();
+        let dir = win::installed_for(false)?;
+        if same_dir(&dir, &old)
+            && let Err(e) = win::install(Options { everyone: false, desktop_shortcut: false })
+        {
+            log::error!("setup: couldn't move to the new folder: {e}");
+            return None;
+        }
+        let dir = win::installed_for(false)?;
+        let exe = dir.join("dev-launcher.exe");
+        return (!same_dir(&dir, &old) && exe.is_file()).then_some(exe);
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+/// The lock that lets one process at a time move the launcher (`None`: carry on without it).
+#[cfg(windows)]
+fn move_lock() -> Option<std::fs::File> {
+    let dir = paths::data_dir();
+    let opened =
+        std::fs::create_dir_all(&dir).and_then(|()| std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("folder-move.lock")));
+    match opened.and_then(|f| f.lock().map(|()| f)) {
+        Ok(f) => Some(f),
+        Err(e) => {
+            log::warn!("setup: no move lock ({e})");
+            None
+        }
+    }
+}
+
+/// Windows, one user: install the downloaded launcher `setup` in the new folder (an update of a
+/// copy in the old default folder) and show `version` in "Installed apps".
+pub fn move_with_update(setup: &Path, version: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        win::install_from(setup, Options { everyone: false, desktop_shortcut: false })?;
+        win::record_version(version, false);
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (setup, version);
+        Err("only Windows installs move folders".into())
+    }
+}
+
+/// Windows, one user: delete the old default folder once nothing runs from it. Only the files
+/// the launcher put there go; a folder with anything else in it stays.
+pub fn remove_old_default_dir() {
+    #[cfg(windows)]
+    {
+        let old = old_default_dir(false);
+        let running_there = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| same_dir(p, &old))).unwrap_or(true);
+        if !old.is_dir() || running_there || win::installed_for(false).is_some_and(|dir| same_dir(&dir, &old)) {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(&old) else { return };
+        for e in entries.flatten() {
+            if owned_file(&e.file_name().to_string_lossy()) && e.path().is_file() {
+                // A copy still running keeps its file: the folder then stays until next time.
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+        // Not recursive: it goes only if it is empty now.
+        if std::fs::remove_dir(&old).is_ok() {
+            log::info!("setup: removed the old folder {}", old.display());
+        }
+    }
+}
+
+/// Files the launcher's install and its updates leave in its folder.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn owned_file(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n == "dev-launcher.exe" || n == "dev-launcher.exe.new" || n == ".dev-launcher-update.exe" || (n.starts_with("dev-launcher.exe") && n.ends_with(".old"))
+}
+// (end of TEMPORARY folder move)
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn linux_target() -> PathBuf {
@@ -120,7 +256,7 @@ pub fn install(opts: Options) -> Result<PathBuf, String> {
                 args.push("--desktop-shortcut");
             }
             win::run_elevated(&args)?;
-            return Ok(target_dir(opts).join("dev-launcher.exe"));
+            return Ok(planned_dir(opts).join("dev-launcher.exe"));
         }
         return win::install(opts);
     }
@@ -177,21 +313,24 @@ pub fn launch_installed(program: &Path) -> Result<(), String> {
     cmd.spawn().map(|_| ()).map_err(|e| format!("couldn't start {} ({e})", program.display()))
 }
 
-/// Windows: (install folder, for every user) of the installed launcher.
-pub fn windows_install() -> Option<(PathBuf, bool)> {
+/// Windows: the install folder recorded for one scope (`everyone`: for every user).
+pub fn windows_install_for(everyone: bool) -> Option<PathBuf> {
     #[cfg(windows)]
-    return win::installed();
+    return win::installed_for(everyone);
     #[cfg(not(windows))]
-    None
+    {
+        let _ = everyone;
+        None
+    }
 }
 
-/// Windows: after the launcher replaced its own executable, show the new version in
-/// "Installed apps".
-pub fn record_version(version: &str) {
+/// Windows: after the launcher replaced its own executable, show the new version in the
+/// "Installed apps" entry of that scope.
+pub fn record_version(version: &str, everyone: bool) {
     #[cfg(windows)]
-    win::record_version(version);
+    win::record_version(version, everyone);
     #[cfg(not(windows))]
-    let _ = version;
+    let _ = (version, everyone);
 }
 
 /// Windows: run `program` (a new setup) as administrator with `args`, and wait for it.
@@ -218,7 +357,7 @@ mod win {
     use winreg::RegKey;
     use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
 
-    use super::{NAME, Options, REG_ID, size_kb, target_dir};
+    use super::{NAME, Options, REG_ID, old_default_dir, planned_dir, same_dir, size_kb};
 
     const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
     const APP_PATHS: &str = r"Software\Microsoft\Windows\CurrentVersion\App Paths\dev-launcher.exe";
@@ -229,14 +368,13 @@ mod win {
 
     /// (install folder, for everyone) from the "Installed apps" entry.
     pub fn installed() -> Option<(PathBuf, bool)> {
-        for everyone in [false, true] {
-            if let Ok(k) = root(everyone).open_subkey_with_flags(format!(r"{UNINSTALL}\{REG_ID}"), KEY_READ) {
-                if let Ok(dir) = k.get_value::<String, _>("InstallLocation") {
-                    return Some((PathBuf::from(dir), everyone));
-                }
-            }
-        }
-        None
+        [false, true].into_iter().find_map(|everyone| installed_for(everyone).map(|dir| (dir, everyone)))
+    }
+
+    /// The install folder recorded for this scope.
+    pub fn installed_for(everyone: bool) -> Option<PathBuf> {
+        let k = root(everyone).open_subkey_with_flags(format!(r"{UNINSTALL}\{REG_ID}"), KEY_READ).ok()?;
+        k.get_value::<String, _>("InstallLocation").ok().map(PathBuf::from)
     }
 
     pub fn is_elevated() -> bool {
@@ -260,8 +398,8 @@ mod win {
     }
 
     /// Keep the "Installed apps" entry's version current after an in-place update.
-    pub fn record_version(version: &str) {
-        if let Some((_, everyone)) = installed()
+    pub fn record_version(version: &str, everyone: bool) {
+        if installed_for(everyone).is_some()
             && let Ok(k) = root(everyone).open_subkey_with_flags(format!(r"{UNINSTALL}\{REG_ID}"), KEY_WRITE)
         {
             let _ = k.set_value("DisplayVersion", &version.to_string());
@@ -282,9 +420,17 @@ mod win {
     }
 
     pub fn install(opts: Options) -> Result<PathBuf, String> {
-        let dir = target_dir(opts);
-        std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create {} ({e})", dir.display()))?;
         let me = std::env::current_exe().map_err(|e| e.to_string())?;
+        install_from(&me, opts)
+    }
+
+    /// Install the launcher executable `me` (this one, or a newly downloaded one).
+    pub fn install_from(me: &Path, opts: Options) -> Result<PathBuf, String> {
+        // TEMPORARY folder move (added 2027-01-01): remove after a few releases.
+        let old = old_default_dir(opts.everyone);
+        let moving = installed_for(opts.everyone).is_some_and(|d| same_dir(&d, &old));
+        let dir = planned_dir(opts);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create {} ({e})", dir.display()))?;
         let exe = dir.join("dev-launcher.exe");
         if me.canonicalize().ok() != exe.canonicalize().ok() {
             // A running launcher keeps its file locked, but it can be renamed away.
@@ -294,17 +440,20 @@ mod win {
                 std::fs::rename(&exe, &old).map_err(|e| format!("couldn't replace the installed launcher ({e})"))?;
             }
             let staged = dir.join("dev-launcher.exe.new");
-            std::fs::copy(&me, &staged).map_err(|e| format!("couldn't copy the launcher ({e})"))?;
+            std::fs::copy(me, &staged).map_err(|e| format!("couldn't copy the launcher ({e})"))?;
             std::fs::rename(&staged, &exe).map_err(|e| format!("couldn't put the launcher in place ({e})"))?;
         }
         // Every Windows app is in the Start menu.
         let menu = start_menu(opts.everyone).ok_or("couldn't find the Start menu folder")?;
         shortcut(&menu.join(format!("{NAME}.lnk")), &exe)?;
-        if opts.desktop_shortcut
-            && let Some(d) = desktop(opts.everyone)
-            && let Err(e) = shortcut(&d.join(format!("{NAME}.lnk")), &exe)
-        {
-            log::warn!("no desktop shortcut: {e}");
+        // A desktop shortcut asked for, or one there already (it follows the program).
+        if let Some(d) = desktop(opts.everyone) {
+            let lnk = d.join(format!("{NAME}.lnk"));
+            if (opts.desktop_shortcut || lnk.exists())
+                && let Err(e) = shortcut(&lnk, &exe)
+            {
+                log::warn!("no desktop shortcut: {e}");
+            }
         }
         let root = root(opts.everyone);
         let (key, _) = root.create_subkey(format!(r"{UNINSTALL}\{REG_ID}")).map_err(|e| format!("couldn't register the launcher ({e})"))?;
@@ -324,7 +473,36 @@ mod win {
         if let Ok((paths, _)) = root.create_subkey(APP_PATHS) {
             let _ = paths.set_value("", &exe_s);
         }
+        if moving && !same_dir(&dir, &old) {
+            log::info!("setup: moved from {} to {}", old.display(), dir.display());
+            // For everyone, only this elevated setup may delete in Program Files: a hidden shell
+            // does it once the old copy has exited. One user's new copy does it itself
+            // (`remove_old_default_dir`).
+            if opts.everyone {
+                remove_dir_later(&old);
+            }
+        }
         Ok(exe)
+    }
+
+    /// TEMPORARY folder move (added 2027-01-01): remove after a few releases.
+    /// Delete the launcher's files in `old`, then `old` itself if that left it empty, retrying
+    /// for about ten minutes while the old copy still runs.
+    fn remove_dir_later(old: &Path) {
+        use std::os::windows::process::CommandExt;
+        let d = old.display();
+        // cmd expands `%...%` and `^` even inside quotes: such a path could point elsewhere.
+        if d.to_string().contains(['%', '^']) {
+            log::warn!("setup: not removing {d} (its path has % or ^); delete it by hand");
+            return;
+        }
+        let script = format!(
+            "for /l %i in (1,1,200) do @(ping 127.0.0.1 -n 4 >nul & del /f /q \"{d}\\dev-launcher.exe\" \"{d}\\dev-launcher.exe*.old\" \"{d}\\dev-launcher.exe.new\" \"{d}\\.dev-launcher-update.exe\" 2>nul & rmdir \"{d}\" 2>nul & if not exist \"{d}\" exit /b 0)"
+        );
+        let spawned = std::process::Command::new("cmd").arg("/c").raw_arg(script).current_dir(std::env::temp_dir()).creation_flags(0x0800_0000).spawn();
+        if let Err(e) = spawned {
+            log::warn!("setup: couldn't schedule removing {} ({e})", old.display());
+        }
     }
 
     pub fn uninstall() -> Result<(), String> {
@@ -408,6 +586,78 @@ mod linux {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(format!("couldn't remove {} ({e})", target.display())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Both scopes, as Windows spells them.
+    const SCOPES: [(&str, &str); 2] = [
+        (r"C:\Users\u\AppData\Local\Programs\DEV\Launcher", r"C:\Users\u\AppData\Local\Programs\D.E.V. Launcher"),
+        (r"C:\Program Files\DEV\Launcher", r"C:\Program Files\D.E.V. Launcher"),
+    ];
+
+    #[test]
+    fn old_default_moves_to_the_new_one() {
+        for (new, old) in SCOPES {
+            let (new, old) = (Path::new(new), Path::new(old));
+            assert_eq!(choose_dir(Some(old), new, old), new);
+            // However Windows wrote it down.
+            let upper = PathBuf::from(old.to_string_lossy().to_uppercase() + "\\");
+            assert_eq!(choose_dir(Some(&upper), new, old), new);
+        }
+    }
+
+    #[test]
+    fn a_chosen_folder_stays() {
+        for (new, old) in SCOPES {
+            let (new, old) = (Path::new(new), Path::new(old));
+            for custom in [r"D:\Tools\D.E.V. Launcher", r"C:\Program Files\D.E.V. Launcher Beta", r"C:\Users\u\AppData\Local\Programs\D.E.V. Launcher\sub"] {
+                assert_eq!(choose_dir(Some(Path::new(custom)), new, old), Path::new(custom));
+            }
+        }
+    }
+
+    #[test]
+    fn the_new_folder_stays_and_nothing_recorded_gets_it() {
+        for (new, old) in SCOPES {
+            let (new, old) = (Path::new(new), Path::new(old));
+            assert_eq!(choose_dir(Some(new), new, old), new);
+            assert_eq!(choose_dir(None, new, old), new);
+        }
+    }
+
+    #[test]
+    fn the_other_scopes_old_default_is_a_chosen_folder() {
+        let (new_user, old_user) = (Path::new(SCOPES[0].0), Path::new(SCOPES[0].1));
+        let old_machine = Path::new(SCOPES[1].1);
+        assert_eq!(choose_dir(Some(old_machine), new_user, old_user), old_machine);
+    }
+
+    #[test]
+    fn only_the_launchers_files_are_removed() {
+        for name in
+            ["dev-launcher.exe", "DEV-LAUNCHER.EXE", "dev-launcher.exe.old", "dev-launcher.exe.1234.old", "dev-launcher.exe.new", ".dev-launcher-update.exe"]
+        {
+            assert!(owned_file(name), "{name}");
+        }
+        for name in ["notes.txt", "dev-launcher.exe.bak", "other.exe", "settings.toml"] {
+            assert!(!owned_file(name), "{name}");
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn the_new_folder_is_in_the_suite_folder() {
+        for everyone in [false, true] {
+            let opts = Options { everyone, desktop_shortcut: false };
+            let dir = target_dir(opts);
+            assert!(dir.ends_with(r"DEV\Launcher"), "{}", dir.display());
+            assert!(!same_dir(&dir, &old_default_dir(everyone)));
+            assert!(old_default_dir(everyone).ends_with(NAME));
         }
     }
 }

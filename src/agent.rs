@@ -235,6 +235,24 @@ pub fn remove_all() {
 // ---------------------------------------------------------------------------------------------
 // Start with the computer
 
+/// TEMPORARY folder move (added 2027-01-01): remove after a few releases.
+/// Windows: a login item still starting the launcher from its old default folder now starts
+/// this copy (the window rewrites it anyway when it opens; a tray-only restart doesn't).
+pub fn follow_moved_program() {
+    #[cfg(windows)]
+    {
+        if cfg!(debug_assertions) {
+            return;
+        }
+        let Some(program) = tray_program() else { return };
+        let Some(current) = autostart::program() else { return };
+        let in_old = |p: &Path| p.parent().is_some_and(|d| [false, true].iter().any(|&e| crate::setup::same_dir(d, &crate::setup::old_default_dir(e))));
+        if in_old(&current) && !in_old(&program) {
+            set_autostart(Some(&program));
+        }
+    }
+}
+
 /// Register `program --tray` to start at login, or (`None`) remove it.
 fn set_autostart(program: Option<&Path>) {
     if let Err(e) = autostart::set(program) {
@@ -305,6 +323,14 @@ mod autostart {
 
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     const VALUE: &str = "D.E.V. Launcher";
+
+    /// The program the login item starts, if there is one.
+    pub fn program() -> Option<std::path::PathBuf> {
+        let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(RUN, KEY_READ).ok()?;
+        let command: String = key.get_value(VALUE).ok()?;
+        let rest = command.strip_prefix('"')?;
+        rest.split('"').next().map(std::path::PathBuf::from)
+    }
 
     pub fn set(program: Option<&Path>) -> Result<(), String> {
         let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(RUN, KEY_READ | KEY_WRITE).map_err(|e| e.to_string())?;

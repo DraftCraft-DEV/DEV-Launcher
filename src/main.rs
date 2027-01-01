@@ -182,6 +182,7 @@ fn main() -> eframe::Result {
     if cli.tray {
         if cli.updated {
             selfupdate::wait_for_old(agent::Endpoint::Tray);
+            hand_over_to_moved_copy();
         }
         std::process::exit(tray::run());
     }
@@ -197,6 +198,7 @@ fn main() -> eframe::Result {
     let args = cli.window;
     if cli.updated {
         selfupdate::wait_for_old(agent::Endpoint::Window);
+        hand_over_to_moved_copy();
     }
     // One window: a second start brings the first one forward.
     if args.screenshot.is_none() && agent::send(agent::Endpoint::Window, &agent::Cmd::Show(args.app.clone())) {
@@ -241,4 +243,23 @@ fn run_setup(mode: setup::Mode, cli: Cli) -> eframe::Result {
     let options = eframe::NativeOptions { viewport, centered: true, ..Default::default() };
     let (shot, preview, lang) = (cli.window.screenshot, cli.preview, cli.window.lang);
     eframe::run_native("D.E.V. Launcher Setup", options, Box::new(move |cc| Ok(Box::new(ui::setup::SetupApp::new(cc, mode, lang, shot, preview)))))
+}
+
+/// TEMPORARY folder move (added 2027-01-01): remove after a few releases.
+/// Windows: a copy updated in place in the old default folder installs itself in the new one,
+/// starts the copy there with the same options, and ends.
+fn hand_over_to_moved_copy() {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let Some(program) = setup::move_running_copy() else { return };
+    let mut cmd = std::process::Command::new(&program);
+    cmd.args(std::env::args_os().skip(1));
+    match agent::detached(&mut cmd).spawn() {
+        Ok(_) => {
+            log::info!("moved to {}", program.display());
+            std::process::exit(0);
+        }
+        Err(e) => log::warn!("couldn't start the moved copy ({e}); this one carries on"),
+    }
 }

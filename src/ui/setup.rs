@@ -211,9 +211,9 @@ impl SetupApp {
         ui.add_space(18.0 * gap);
 
         let dir = match (self.windows && !cfg!(windows), self.opts.everyone) {
-            (true, false) => r"%LOCALAPPDATA%\Programs\D.E.V. Launcher".to_string(),
-            (true, true) => r"C:\Program Files\D.E.V. Launcher".to_string(),
-            (false, _) => super::library::short_path(&setup::target_dir(self.opts)),
+            (true, false) => r"%LOCALAPPDATA%\Programs\DEV\Launcher".to_string(),
+            (true, true) => r"C:\Program Files\DEV\Launcher".to_string(),
+            (false, _) => super::library::short_path(&setup::planned_dir(self.opts)),
         };
         let folder = |ui: &mut Ui| {
             ui.horizontal(|ui| {
