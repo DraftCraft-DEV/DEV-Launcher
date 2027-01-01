@@ -73,9 +73,9 @@ impl Method {
             };
         }
         if cfg!(windows) {
-            if let Some((dir, everyone)) = crate::setup::windows_install()
-                && same_place(&exe, &dir)
-            {
+            // Each scope on its own: with both installed, the copy for everyone must not be
+            // judged by the one-user folder.
+            if let Some((dir, everyone)) = installed_scope(&exe) {
                 return if everyone {
                     Self::WinMachine
                 } else if crate::setup::same_dir(&dir, &crate::setup::old_default_dir(false)) {
@@ -135,6 +135,11 @@ impl Method {
     }
 }
 
+/// Windows: (install folder, for everyone) of the install `exe` belongs to, if any.
+fn installed_scope(exe: &Path) -> Option<(PathBuf, bool)> {
+    [false, true].into_iter().find_map(|everyone| crate::setup::windows_install_for(everyone).filter(|d| same_place(exe, d)).map(|d| (d, everyone)))
+}
+
 fn same_place(exe: &Path, dir: &Path) -> bool {
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     canon(exe).starts_with(canon(dir))
@@ -189,7 +194,12 @@ pub fn apply(release: &Release, method: &Method, platform: &Platform, stop: &Ato
     log::info!("self-update: installing D.E.V. Launcher {version} ({method:?})");
     let result = match method {
         Method::MacBundle(bundle) => install::install_mac(&file, bundle, &[BUNDLE_ID], APP_NAME, Some(&version), &[std::process::id()]),
-        Method::WinExe(exe) => replace_exe(&file, exe).inspect(|()| crate::setup::record_version(&version)),
+        Method::WinExe(exe) => replace_exe(&file, exe).inspect(|()| {
+            // A portable copy has no "Installed apps" entry to update.
+            if let Some((_, everyone)) = installed_scope(exe) {
+                crate::setup::record_version(&version, everyone);
+            }
+        }),
         Method::WinMachine => crate::setup::run_elevated_program(&file, &["--install", "--everyone"]),
         Method::WinMove => crate::setup::move_with_update(&file, &version),
         Method::AppImage(path) => install::install_appimage(&file, path),
@@ -270,7 +280,8 @@ fn new_program(method: &Method) -> Option<PathBuf> {
     match method {
         Method::MacBundle(b) => Some(b.join("Contents/MacOS/dev-launcher")),
         Method::WinExe(exe) => Some(exe.clone()),
-        Method::WinMachine | Method::WinMove => crate::setup::windows_install().map(|(dir, _)| dir.join("dev-launcher.exe")),
+        Method::WinMachine => crate::setup::windows_install_for(true).map(|dir| dir.join("dev-launcher.exe")),
+        Method::WinMove => crate::setup::windows_install_for(false).map(|dir| dir.join("dev-launcher.exe")),
         Method::AppImage(p) => Some(p.clone()),
         Method::Package(_) => Some(PathBuf::from("/usr/bin/dev-launcher")),
         Method::Manual => agent::this_program(),

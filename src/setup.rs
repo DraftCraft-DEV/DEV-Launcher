@@ -136,12 +136,15 @@ pub fn planned_dir(opts: Options) -> PathBuf {
 pub fn move_running_copy() -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        let dir = win::installed_for(false)?;
         let me = std::env::current_exe().ok()?;
         let old = old_default_dir(false);
         if !me.parent().is_some_and(|p| same_dir(p, &old)) {
             return None;
         }
+        // 1.0.2 restarts the tray and the window at once: only one of them may install, the
+        // other waits here and then finds the new folder recorded. The lock ends with the process.
+        let _lock = move_lock();
+        let dir = win::installed_for(false)?;
         if same_dir(&dir, &old)
             && let Err(e) = win::install(Options { everyone: false, desktop_shortcut: false })
         {
@@ -156,13 +159,28 @@ pub fn move_running_copy() -> Option<PathBuf> {
     None
 }
 
+/// The lock that lets one process at a time move the launcher (`None`: carry on without it).
+#[cfg(windows)]
+fn move_lock() -> Option<std::fs::File> {
+    let dir = paths::data_dir();
+    let opened =
+        std::fs::create_dir_all(&dir).and_then(|()| std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("folder-move.lock")));
+    match opened.and_then(|f| f.lock().map(|()| f)) {
+        Ok(f) => Some(f),
+        Err(e) => {
+            log::warn!("setup: no move lock ({e})");
+            None
+        }
+    }
+}
+
 /// Windows, one user: install the downloaded launcher `setup` in the new folder (an update of a
 /// copy in the old default folder) and show `version` in "Installed apps".
 pub fn move_with_update(setup: &Path, version: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
         win::install_from(setup, Options { everyone: false, desktop_shortcut: false })?;
-        win::record_version(version);
+        win::record_version(version, false);
         return Ok(());
     }
     #[allow(unreachable_code)]
@@ -295,21 +313,24 @@ pub fn launch_installed(program: &Path) -> Result<(), String> {
     cmd.spawn().map(|_| ()).map_err(|e| format!("couldn't start {} ({e})", program.display()))
 }
 
-/// Windows: (install folder, for every user) of the installed launcher.
-pub fn windows_install() -> Option<(PathBuf, bool)> {
+/// Windows: the install folder recorded for one scope (`everyone`: for every user).
+pub fn windows_install_for(everyone: bool) -> Option<PathBuf> {
     #[cfg(windows)]
-    return win::installed();
+    return win::installed_for(everyone);
     #[cfg(not(windows))]
-    None
+    {
+        let _ = everyone;
+        None
+    }
 }
 
-/// Windows: after the launcher replaced its own executable, show the new version in
-/// "Installed apps".
-pub fn record_version(version: &str) {
+/// Windows: after the launcher replaced its own executable, show the new version in the
+/// "Installed apps" entry of that scope.
+pub fn record_version(version: &str, everyone: bool) {
     #[cfg(windows)]
-    win::record_version(version);
+    win::record_version(version, everyone);
     #[cfg(not(windows))]
-    let _ = version;
+    let _ = (version, everyone);
 }
 
 /// Windows: run `program` (a new setup) as administrator with `args`, and wait for it.
@@ -377,8 +398,8 @@ mod win {
     }
 
     /// Keep the "Installed apps" entry's version current after an in-place update.
-    pub fn record_version(version: &str) {
-        if let Some((_, everyone)) = installed()
+    pub fn record_version(version: &str, everyone: bool) {
+        if installed_for(everyone).is_some()
             && let Ok(k) = root(everyone).open_subkey_with_flags(format!(r"{UNINSTALL}\{REG_ID}"), KEY_WRITE)
         {
             let _ = k.set_value("DisplayVersion", &version.to_string());
@@ -470,6 +491,11 @@ mod win {
     fn remove_dir_later(old: &Path) {
         use std::os::windows::process::CommandExt;
         let d = old.display();
+        // cmd expands `%...%` and `^` even inside quotes: such a path could point elsewhere.
+        if d.to_string().contains(['%', '^']) {
+            log::warn!("setup: not removing {d} (its path has % or ^); delete it by hand");
+            return;
+        }
         let script = format!(
             "for /l %i in (1,1,200) do @(ping 127.0.0.1 -n 4 >nul & del /f /q \"{d}\\dev-launcher.exe\" \"{d}\\dev-launcher.exe*.old\" \"{d}\\dev-launcher.exe.new\" \"{d}\\.dev-launcher-update.exe\" 2>nul & rmdir \"{d}\" 2>nul & if not exist \"{d}\" exit /b 0)"
         );
